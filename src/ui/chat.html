@@ -1,0 +1,1012 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="utf-8">
+    <title>Akomagni Chat</title>
+    <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css">
+    <!-- Marked.js inline fallback: minimal markdown renderer -->
+    <script>
+    (function() {
+        if (typeof marked === 'undefined') {
+            window.marked = {
+                Renderer: function() {
+                    this.code = function(c) { return "<pre><code>" + c + "</code></pre>"; };
+                },
+                parse: function(text) {
+                    if (!text) return '';
+                    return text
+                        .replace(/```([\s\S]*?)```/g, '<pre><code>$1</code></pre>')
+                        .replace(/`([^`]+)`/g, '<code>$1</code>')
+                        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+                        .replace(/\*([^*]+)\*/g, '<em>$1</em>')
+                        .replace(/^#{1,6}\s(.+)$/gm, '<b>$1</b>')
+                        .replace(/\n/g, '<br>');
+                },
+                setOptions: function(){}
+            };
+        }
+        if (typeof hljs === 'undefined') {
+            window.hljs = {
+                getLanguage: function() { return false; },
+                highlightAuto: function(code) { return { value: code }; },
+                highlight: function(code) { return { value: code }; }
+            };
+        }
+    })();
+    </script>
+    <style>
+        :root {
+            --bg-body: #141414;
+            --bg-user-bubble: #1c4a8a;
+            --bg-agent-bubble: #1e1e1e;
+            --bg-card: #1a1a2e;
+            --text-primary: #d4d4d4;
+            --text-secondary: #6e7681;
+            --text-muted: #484f58;
+            --border: #2d2d2d;
+            --border-card: #30363d;
+            --accent: #4c90f0;
+            --accent-green: #3fb950;
+            --accent-orange: #d29922;
+            --accent-red: #f85149;
+            --accent-purple: #a371f7;
+            --radius-bubble: 18px;
+            --radius-card: 12px;
+        }
+
+        * { box-sizing: border-box; }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            font-size: 13.5px;
+            line-height: 1.65;
+            color: var(--text-primary);
+            background: var(--bg-body);
+            margin: 0;
+            padding: 0;
+            overflow-y: auto;
+            overflow-x: hidden;
+        }
+
+        #chat-container {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            padding: 16px 12px 80px 12px;
+        }
+
+        /* ----------------------------------------------------------------
+           BULLES DE CHAT — User à droite, Agent à gauche
+        ---------------------------------------------------------------- */
+
+        .msg-row {
+            display: flex;
+            align-items: flex-end;
+            gap: 8px;
+            animation: slideIn 0.25s ease-out;
+        }
+
+        @keyframes slideIn {
+            from { opacity: 0; transform: translateY(8px); }
+            to   { opacity: 1; transform: translateY(0); }
+        }
+
+        /* USER — droite */
+        .msg-row.user {
+            flex-direction: row-reverse;
+            padding-left: 60px;
+        }
+
+        .msg-row.user .bubble {
+            background: var(--bg-user-bubble);
+            border-radius: var(--radius-bubble) var(--radius-bubble) 4px var(--radius-bubble);
+            color: #e6f0ff;
+        }
+
+        /* AGENT — gauche */
+        .msg-row.agent {
+            flex-direction: row;
+            padding-right: 60px;
+        }
+
+        .msg-row.agent .bubble {
+            background: var(--bg-agent-bubble);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-bubble) var(--radius-bubble) var(--radius-bubble) 4px;
+        }
+
+        .bubble {
+            padding: 10px 14px;
+            max-width: 100%;
+            min-width: 40px;
+            word-break: break-word;
+            position: relative;
+        }
+
+        /* Avatar cercle */
+        .msg-avatar {
+            width: 28px;
+            height: 28px;
+            border-radius: 50%;
+            flex-shrink: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 14px;
+            margin-bottom: 2px;
+        }
+
+        .msg-row.user .msg-avatar {
+            background: #2255a4;
+            color: #90b8f8;
+        }
+
+        .msg-row.agent .msg-avatar {
+            background: #252525;
+            color: var(--accent-purple);
+            border: 1px solid #333;
+        }
+
+        /* Nom de l'agent au-dessus de la bulle */
+        .agent-name {
+            font-size: 10px;
+            color: var(--text-secondary);
+            margin-bottom: 2px;
+            padding-left: 2px;
+            letter-spacing: 0.5px;
+            text-transform: uppercase;
+        }
+
+        /* Curseur de typing */
+        .typing-cursor {
+            display: inline-block;
+            width: 2px;
+            height: 14px;
+            background: var(--accent);
+            margin-left: 2px;
+            vertical-align: middle;
+            animation: blink 1s infinite;
+        }
+
+        @keyframes blink {
+            0%, 100% { opacity: 1; }
+            50%       { opacity: 0; }
+        }
+
+        /* ----------------------------------------------------------------
+           MICRO-NOTIFICATIONS inline (fichiers créés)
+        ---------------------------------------------------------------- */
+
+        .file-notification {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            padding: 3px 10px;
+            margin: 1px 36px;
+            color: var(--text-muted);
+            font-size: 11px;
+            font-family: "JetBrains Mono", "Cascadia Code", monospace;
+            animation: fadeIn 0.2s ease-out;
+        }
+
+        @keyframes fadeIn {
+            from { opacity: 0; }
+            to   { opacity: 1; }
+        }
+
+        .file-notification .fn-icon {
+            color: var(--accent-green);
+            font-size: 10px;
+        }
+
+        /* ----------------------------------------------------------------
+           PLAN CARD — proposée par le Planner
+        ---------------------------------------------------------------- */
+
+        .plan-card {
+            background: var(--bg-card);
+            border: 1px solid var(--accent);
+            border-radius: var(--radius-card);
+            padding: 14px 16px;
+            margin: 4px 36px;
+            animation: slideIn 0.3s ease-out;
+        }
+
+        .plan-card-header {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 10px;
+        }
+
+        .plan-card-header .plan-icon {
+            width: 28px;
+            height: 28px;
+            background: rgba(76, 144, 240, 0.15);
+            border-radius: 6px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: var(--accent);
+            font-size: 14px;
+        }
+
+        .plan-card-header .plan-title {
+            font-weight: 600;
+            color: var(--text-primary);
+            font-size: 13px;
+        }
+
+        .plan-card-header .plan-stack {
+            margin-left: auto;
+            font-size: 11px;
+            color: var(--accent-purple);
+            background: rgba(163, 113, 247, 0.1);
+            border: 1px solid rgba(163, 113, 247, 0.3);
+            padding: 2px 8px;
+            border-radius: 20px;
+        }
+
+        .plan-card-summary {
+            font-size: 12px;
+            color: var(--text-secondary);
+            margin-bottom: 12px;
+            line-height: 1.5;
+        }
+
+        .plan-card-meta {
+            display: flex;
+            gap: 16px;
+            margin-bottom: 12px;
+            font-size: 11px;
+            color: var(--text-secondary);
+        }
+
+        .plan-card-meta span strong {
+            color: var(--text-primary);
+        }
+
+        .plan-card-actions {
+            display: flex;
+            gap: 8px;
+        }
+
+        /* ----------------------------------------------------------------
+           REVIEW CARD — proposée par le Reviewer
+        ---------------------------------------------------------------- */
+
+        .review-card {
+            background: var(--bg-card);
+            border: 1px solid var(--border-card);
+            border-radius: var(--radius-card);
+            padding: 14px 16px;
+            margin: 4px 36px;
+            animation: slideIn 0.3s ease-out;
+        }
+
+        .review-card-header {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 12px;
+        }
+
+        .review-score-ring {
+            width: 44px;
+            height: 44px;
+            border-radius: 50%;
+            border: 3px solid var(--accent-green);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 700;
+            font-size: 13px;
+            color: var(--accent-green);
+            flex-shrink: 0;
+        }
+
+        .review-score-ring.warn  { border-color: var(--accent-orange); color: var(--accent-orange); }
+        .review-score-ring.fail  { border-color: var(--accent-red);    color: var(--accent-red);    }
+
+        .review-card-title {
+            font-weight: 600;
+            font-size: 13px;
+        }
+
+        .review-card-remarks {
+            font-size: 12px;
+            color: var(--text-secondary);
+            font-style: italic;
+        }
+
+        .review-card-actions {
+            display: flex;
+            gap: 8px;
+            margin-top: 12px;
+        }
+
+        /* ----------------------------------------------------------------
+           BOUTONS
+        ---------------------------------------------------------------- */
+
+        .btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            padding: 6px 12px;
+            border-radius: 6px;
+            border: none;
+            font-size: 12px;
+            font-weight: 500;
+            cursor: pointer;
+            transition: all 0.15s ease;
+        }
+
+        .btn:hover { filter: brightness(1.15); }
+        .btn:active { transform: scale(0.97); }
+
+        .btn-primary {
+            background: var(--accent);
+            color: #fff;
+        }
+
+        .btn-success {
+            background: rgba(63, 185, 80, 0.15);
+            color: var(--accent-green);
+            border: 1px solid rgba(63, 185, 80, 0.35);
+        }
+
+        .btn-warning {
+            background: rgba(210, 153, 34, 0.15);
+            color: var(--accent-orange);
+            border: 1px solid rgba(210, 153, 34, 0.35);
+        }
+
+        .btn-danger {
+            background: rgba(248, 81, 73, 0.12);
+            color: var(--accent-red);
+            border: 1px solid rgba(248, 81, 73, 0.3);
+        }
+
+        .btn-ghost {
+            background: rgba(255,255,255,0.05);
+            color: var(--text-secondary);
+            border: 1px solid var(--border);
+        }
+
+        .btn-disabled {
+            opacity: 0.4;
+            cursor: not-allowed;
+            pointer-events: none;
+        }
+
+        /* ----------------------------------------------------------------
+           WELCOME STATE
+        ---------------------------------------------------------------- */
+
+        #welcome-state {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            padding: 60px 20px;
+            text-align: center;
+            color: var(--text-secondary);
+            gap: 12px;
+        }
+
+        #welcome-state .welcome-icon {
+            font-size: 40px;
+            opacity: 0.4;
+        }
+
+        #welcome-state h3 {
+            margin: 0;
+            font-size: 15px;
+            font-weight: 500;
+            color: var(--text-primary);
+            opacity: 0.7;
+        }
+
+        #welcome-state p {
+            margin: 0;
+            font-size: 12px;
+            max-width: 300px;
+        }
+
+        /* ----------------------------------------------------------------
+           MARKDOWN DANS LES BULLES
+        ---------------------------------------------------------------- */
+
+        .bubble p { margin: 0 0 6px 0; }
+        .bubble p:last-child { margin-bottom: 0; }
+
+        .bubble code {
+            background: rgba(255,255,255,0.07);
+            border-radius: 4px;
+            padding: 1px 5px;
+            font-family: "JetBrains Mono", monospace;
+            font-size: 12px;
+        }
+
+        .bubble pre {
+            background: #0d1117;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 12px;
+            overflow-x: auto;
+            margin: 8px 0;
+        }
+
+        .bubble pre code { background: transparent; padding: 0; }
+
+        .bubble ul, .bubble ol {
+            margin: 4px 0;
+            padding-left: 20px;
+        }
+
+        .bubble blockquote {
+            border-left: 3px solid var(--accent);
+            margin: 6px 0;
+            padding: 4px 10px;
+            color: var(--text-secondary);
+        }
+
+        /* Code blocks enrichis */
+        .code-container {
+            background: #0d1117;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            margin: 8px 0;
+            overflow: hidden;
+        }
+
+        .code-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 6px 12px;
+            background: rgba(255,255,255,0.03);
+            border-bottom: 1px solid var(--border);
+        }
+
+        .code-lang-info {
+            display: flex;
+            gap: 8px;
+            align-items: center;
+        }
+
+        .code-lang {
+            font-size: 11px;
+            color: var(--accent-purple);
+            font-family: monospace;
+        }
+
+        .code-file {
+            font-size: 11px;
+            color: var(--text-secondary);
+            font-family: monospace;
+        }
+
+        .code-actions {
+            display: flex;
+            gap: 4px;
+        }
+
+        .code-actions button {
+            display: flex;
+            align-items: center;
+            gap: 4px;
+            padding: 3px 8px;
+            border-radius: 4px;
+            border: 1px solid var(--border);
+            background: transparent;
+            color: var(--text-secondary);
+            font-size: 11px;
+            cursor: pointer;
+            transition: all 0.15s;
+        }
+
+        .code-actions button:hover { background: rgba(255,255,255,0.05); color: var(--text-primary); }
+        .code-actions button.primary { border-color: var(--accent); color: var(--accent); }
+        .code-actions button.warning { border-color: var(--accent-orange); color: var(--accent-orange); }
+
+        /* Diff blocks */
+        .diff-container {
+            background: #0d1117;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            margin: 8px 0;
+            overflow: hidden;
+        }
+
+        .diff-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 6px 12px;
+            background: rgba(255,255,255,0.03);
+            border-bottom: 1px solid var(--border);
+            font-size: 11px;
+        }
+
+        .diff-content { padding: 6px 0; }
+
+        .diff-line {
+            display: flex;
+            gap: 8px;
+            padding: 1px 12px;
+            font-size: 12px;
+            font-family: monospace;
+        }
+
+        .diff-line.old { background: rgba(248,81,73,0.1); color: var(--accent-red); }
+        .diff-line.new { background: rgba(63,185,80,0.1); color: var(--accent-green); }
+        .diff-line .prefix { opacity: 0.7; user-select: none; }
+
+        /* Think blocks */
+        .think-block {
+            background: rgba(163, 113, 247, 0.05);
+            border: 1px solid rgba(163, 113, 247, 0.2);
+            border-radius: 8px;
+            padding: 10px 14px;
+            margin: 8px 0;
+            font-size: 12px;
+            color: var(--text-secondary);
+        }
+
+        .think-header {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-weight: 600;
+            color: var(--accent-purple);
+            margin-bottom: 6px;
+            font-size: 11px;
+        }
+    </style>
+</head>
+<body>
+    <div id="chat-container">
+        <div id="welcome-state">
+            <div class="welcome-icon">&#9881;</div>
+            <h3>Akomagni Automate</h3>
+            <p>Démarrez une conversation en mode <strong>Agent</strong> pour une session de développement guidée.</p>
+        </div>
+    </div>
+
+    <script>
+        // ---------------------------------------------------------
+        // Qt WebChannel
+        // ---------------------------------------------------------
+        window.qbackend = null;
+        if (typeof qt !== 'undefined' && qt.webChannelTransport) {
+            new QWebChannel(qt.webChannelTransport, function(channel) {
+                window.qbackend = channel.objects.backend;
+                // pageLoaded() not needed — Qt backend adapter handles startup
+            });
+        }
+
+        // ---------------------------------------------------------
+        // SVG Icons
+        // ---------------------------------------------------------
+        const ICONS = {
+            user: `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>`,
+            bot:  `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="10" rx="2"/><circle cx="12" cy="5" r="2"/><path d="M12 7v4"/><line x1="8" y1="16" x2="8" y2="16"/><line x1="16" y1="16" x2="16" y2="16"/></svg>`,
+            copy: `<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`,
+            apply:`<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`,
+            undo: `<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>`,
+            brain:`<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-4.96.44 2.5 2.5 0 0 1-2.96-3.08 3 3 0 0 1-.34-5.58 2.5 2.5 0 0 1 1.32-4.24 2.5 2.5 0 0 1 1.98-3A2.5 2.5 0 0 1 9.5 2Z"/><path d="M14.5 2A2.5 2.5 0 0 0 12 4.5v15a2.5 2.5 0 0 0 4.96.44 2.5 2.5 0 0 0 2.96-3.08 3 3 0 0 0 .34-5.58 2.5 2.5 0 0 0-1.32-4.24 2.5 2.5 0 0 0-1.98-3A2.5 2.5 0 0 0 14.5 2Z"/></svg>`,
+            check:`<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>`,
+            x:    `<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`,
+            plan: `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>`,
+            star: `<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>`,
+            refresh:`<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>`,
+            file: `<svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>`,
+            edit: `<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>`
+        };
+
+        // ---------------------------------------------------------
+        // Marked.js Configuration
+        // ---------------------------------------------------------
+        const renderer = new marked.Renderer();
+        window.codeBlocks = {};
+
+        renderer.code = function(code, info) {
+            const lang = (info || '').match(/\S*/)?.[0] || '';
+            let filename = '';
+            if (info && info.includes(':')) filename = info.split(':')[1].trim();
+
+            const blockId = 'cb-' + Math.random().toString(36).substr(2, 9);
+            window.codeBlocks[blockId] = typeof code === 'string' ? code : String(code || '');
+
+            const raw = window.codeBlocks[blockId];
+            const highlighted = hljs.getLanguage(lang)
+                ? hljs.highlight(raw, { language: lang }).value
+                : hljs.highlightAuto(raw).value;
+
+            const linesCount = raw.split('\n').length;
+
+            return `
+                <div class="code-container">
+                    <div class="code-header">
+                        <div class="code-lang-info">
+                            <span class="code-lang">${lang || 'text'}</span>
+                            ${filename ? `<span class="code-file">${filename}</span>` : ''}
+                            <span style="color:var(--text-muted);font-size:10px;">${linesCount}L</span>
+                        </div>
+                        <div class="code-actions">
+                            <button onclick="copyCode('${blockId}', this)">${ICONS.copy} Copier</button>
+                            ${filename ? `<button onclick="undoCode('${filename}')" class="warning">${ICONS.undo} Annuler</button>` : ''}
+                            <button onclick="applyCode('${blockId}', '${filename}')" class="primary">${ICONS.apply} Appliquer</button>
+                        </div>
+                    </div>
+                    <pre><code class="hljs">${highlighted}</code></pre>
+                </div>
+            `;
+        };
+
+        marked.setOptions({ renderer, breaks: true });
+
+        // ---------------------------------------------------------
+        // Helpers
+        // ---------------------------------------------------------
+        function escapeHtml(s) {
+            if (s == null) return '';
+            return String(s)
+                .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        }
+
+        function scrollToBottom() {
+            window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
+        }
+
+        function _processMarkdown(rawText) {
+            let text = typeof rawText === 'string' ? rawText
+                : (rawText?.message || rawText?.content || JSON.stringify(rawText));
+            let processed = String(text || '');
+
+            // <think> blocks
+            processed = processed
+                .replace(/<think>/g, `<div class="think-block"><div class="think-header">${ICONS.brain} Réflexion</div>`)
+                .replace(/<\/think>/g, '</div>');
+
+            // Diff blocks <<<< ==== >>>>
+            processed = processed.replace(/<<<\n([\s\S]*?)====\n([\s\S]*?)>>>/g, (_, old, nw) => {
+                let html = '<div class="diff-container"><div class="diff-header"><span>' + ICONS.edit + ' Diff</span></div><div class="diff-content">';
+                old.split('\n').filter(l => l).forEach(l => html += `<div class="diff-line old"><span class="prefix">-</span><span>${escapeHtml(l)}</span></div>`);
+                nw.split('\n').filter(l => l).forEach(l => html += `<div class="diff-line new"><span class="prefix">+</span><span>${escapeHtml(l)}</span></div>`);
+                return html + '</div></div>';
+            });
+
+            try {
+                const safe = typeof processed === 'string' ? processed : String(processed || '');
+                return marked.parse(safe);
+            } catch (e) {
+                console.error('[Marked Error]', e);
+                return escapeHtml(processed);
+            }
+        }
+
+        // ---------------------------------------------------------
+        // État global
+        // ---------------------------------------------------------
+        window.messageContents = {};
+        window.renderTimers = {};
+        window.currentTaskId = null;
+
+        // ---------------------------------------------------------
+        // Création des éléments du chat
+        // ---------------------------------------------------------
+
+        function _removeWelcome() {
+            const w = document.getElementById('welcome-state');
+            if (w) w.remove();
+        }
+
+        /**
+         * Crée une bulle de message.
+         * role: "user" | "agent"
+         * agentName: nom de l'agent affiché (ex: "Planner", "Coder")
+         */
+        function createMessage(msgId, role, agentName, _ignored) {
+            _removeWelcome();
+            const container = document.getElementById('chat-container');
+            window.messageContents[msgId] = '';
+
+            const row = document.createElement('div');
+            row.className = `msg-row ${role}`;
+            row.id = `row-${msgId}`;
+
+            const isUser = role === 'user';
+            const avatarHtml = isUser ? ICONS.user : ICONS.bot;
+            const avatar = `<div class="msg-avatar">${avatarHtml}</div>`;
+
+            const nameHtml = !isUser ? `<div class="agent-name">${agentName || 'Akomagni'}</div>` : '';
+
+            row.innerHTML = `
+                ${avatar}
+                <div style="display:flex;flex-direction:column;max-width:calc(100% - 44px);">
+                    ${nameHtml}
+                    <div class="bubble" id="bubble-${msgId}">
+                        <span class="typing-cursor"></span>
+                    </div>
+                </div>
+            `;
+
+            container.appendChild(row);
+            scrollToBottom();
+        }
+
+        function appendChunk(msgId, chunkText) {
+            const bubble = document.getElementById(`bubble-${msgId}`);
+            if (!bubble) return;
+
+            let text = chunkText;
+            if (typeof text !== 'string') {
+                try { text = JSON.stringify(text); }
+                catch(e) { text = String(text || ''); }
+            }
+
+            window.messageContents[msgId] += text;
+
+            if (window.renderTimers[msgId]) clearTimeout(window.renderTimers[msgId]);
+
+            window.renderTimers[msgId] = setTimeout(() => {
+                // Garder le curseur pendant le streaming
+                bubble.innerHTML = _processMarkdown(window.messageContents[msgId])
+                    + '<span class="typing-cursor"></span>';
+
+                const near = window.innerHeight + window.scrollY >= document.body.offsetHeight - 120;
+                if (near) scrollToBottom();
+            }, 40);
+        }
+
+        function updateMessage(msgId, fullText) {
+            const bubble = document.getElementById(`bubble-${msgId}`);
+            if (!bubble) return;
+
+            let text = fullText;
+            if (typeof text !== 'string') {
+                try { text = JSON.stringify(text); }
+                catch(e) { text = String(text || ''); }
+            }
+
+            window.messageContents[msgId] = text;
+
+            if (window.renderTimers[msgId]) clearTimeout(window.renderTimers[msgId]);
+
+            // Supprimer le curseur (message finalisé)
+            bubble.innerHTML = _processMarkdown(text);
+            scrollToBottom();
+        }
+
+        // ---------------------------------------------------------
+        // Micro-notification fichier créé
+        // ---------------------------------------------------------
+        function addFileNotification(filename, lines) {
+            _removeWelcome();
+            const container = document.getElementById('chat-container');
+            const div = document.createElement('div');
+            div.className = 'file-notification';
+            div.innerHTML = `
+                <span class="fn-icon">${ICONS.check}</span>
+                <span style="font-family:monospace;">${escapeHtml(filename)}</span>
+                <span style="color:var(--text-muted);">— ${lines} lignes</span>
+            `;
+            container.appendChild(div);
+
+            const near = window.innerHeight + window.scrollY >= document.body.offsetHeight - 160;
+            if (near) scrollToBottom();
+        }
+
+        // ---------------------------------------------------------
+        // Plan Card
+        // ---------------------------------------------------------
+        function showPlanCard(taskId, planData) {
+            _removeWelcome();
+            const container = document.getElementById('chat-container');
+
+            // Supprimer l'ancienne card si elle existe
+            const old = document.getElementById('plan-card-' + taskId);
+            if (old) old.remove();
+
+            const arbo = planData.arborescence || [];
+            const etapes = planData.etapes || [];
+            const stack = planData.stack || '?';
+            const summary = planData.summary || '';
+
+            const card = document.createElement('div');
+            card.className = 'plan-card';
+            card.id = 'plan-card-' + taskId;
+
+            card.innerHTML = `
+                <div class="plan-card-header">
+                    <div class="plan-icon">${ICONS.plan}</div>
+                    <div>
+                        <div class="plan-title">Plan de développement</div>
+                        ${summary ? `<div style="font-size:11px;color:var(--text-secondary);margin-top:1px;">${escapeHtml(summary)}</div>` : ''}
+                    </div>
+                    <div class="plan-stack">${escapeHtml(stack)}</div>
+                </div>
+                <div class="plan-card-meta">
+                    <span><strong>${arbo.length}</strong> fichiers</span>
+                    <span><strong>${etapes.length}</strong> étapes</span>
+                </div>
+                <div class="plan-card-actions">
+                    <button class="btn btn-ghost" id="plan-detail-btn-${taskId}"
+                        onclick="togglePlanDetail('${taskId}')">
+                        Voir le détail
+                    </button>
+                    <button class="btn btn-primary" id="plan-validate-btn-${taskId}"
+                        onclick="validatePlan('${taskId}', this)">
+                        ${ICONS.check} Valider
+                    </button>
+                </div>
+                <div id="plan-detail-${taskId}" style="display:none;margin-top:10px;border-top:1px solid var(--border);padding-top:10px;">
+                    <div style="font-size:11px;color:var(--text-secondary);margin-bottom:6px;font-weight:600;">FICHIERS</div>
+                    <div style="font-family:monospace;font-size:11px;color:var(--text-primary);line-height:1.8;">
+                        ${arbo.map(f => `<div>${ICONS.file} ${escapeHtml(f)}</div>`).join('')}
+                    </div>
+                    ${etapes.length > 0 ? `
+                    <div style="font-size:11px;color:var(--text-secondary);margin-top:10px;margin-bottom:6px;font-weight:600;">ÉTAPES</div>
+                    <ol style="font-size:11px;margin:0;padding-left:18px;color:var(--text-primary);line-height:1.8;">
+                        ${etapes.map(e => `<li>${escapeHtml(e)}</li>`).join('')}
+                    </ol>` : ''}
+                </div>
+            `;
+
+            container.appendChild(card);
+            scrollToBottom();
+        }
+
+        function togglePlanDetail(taskId) {
+            const det = document.getElementById('plan-detail-' + taskId);
+            const btn = document.getElementById('plan-detail-btn-' + taskId);
+            if (!det) return;
+            const hidden = det.style.display === 'none';
+            det.style.display = hidden ? 'block' : 'none';
+            if (btn) btn.textContent = hidden ? 'Masquer le détail' : 'Voir le détail';
+        }
+
+        function validatePlan(taskId, btn) {
+            btn.classList.add('btn-disabled');
+            btn.innerHTML = ICONS.check + ' Validation...';
+            if (window.qbackend) {
+                window.qbackend.validatePlan(taskId);
+            }
+        }
+
+        // ---------------------------------------------------------
+        // Review Card
+        // ---------------------------------------------------------
+        function showReviewCard(taskId, reportData) {
+            _removeWelcome();
+            const container = document.getElementById('chat-container');
+
+            const old = document.getElementById('review-card-' + taskId);
+            if (old) old.remove();
+
+            const score = reportData.score || 0;
+            const metrics = reportData.metrics || {};
+            const issues = reportData.issues || [];
+            const remarks = reportData.remarks || '';
+            const files = reportData.files_generated || reportData.files || [];
+
+            let ringClass = '';
+            if (score < 60) ringClass = 'fail';
+            else if (score < 80) ringClass = 'warn';
+
+            const card = document.createElement('div');
+            card.className = 'review-card';
+            card.id = 'review-card-' + taskId;
+
+            // Métriques
+            const metricsHtml = Object.entries(metrics).map(([k, v]) => `
+                <div style="margin-bottom:6px;">
+                    <div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:2px;">
+                        <span style="color:var(--text-secondary);text-transform:capitalize;">${escapeHtml(k)}</span>
+                        <span style="color:var(--text-primary);font-weight:600;">${v}%</span>
+                    </div>
+                    <div style="height:4px;background:var(--border);border-radius:4px;overflow:hidden;">
+                        <div style="height:100%;width:${v}%;background:${v>=80?'var(--accent-green)':v>=60?'var(--accent-orange)':'var(--accent-red)'};border-radius:4px;transition:width 0.6s ease;"></div>
+                    </div>
+                </div>
+            `).join('');
+
+            const issuesHtml = issues.length > 0 ? `
+                <div style="margin-top:10px;border-top:1px solid var(--border);padding-top:10px;">
+                    <div style="font-size:11px;color:var(--accent-orange);margin-bottom:6px;font-weight:600;">
+                        ${ICONS.x} ${issues.length} POINT(S) D'ATTENTION
+                    </div>
+                    <ul style="margin:0;padding-left:16px;font-size:11px;color:var(--text-secondary);line-height:1.8;">
+                        ${issues.map(i => `<li>${escapeHtml(i)}</li>`).join('')}
+                    </ul>
+                </div>
+            ` : '';
+
+            const filesHtml = files.length > 0 ? `
+                <div style="margin-top:10px;border-top:1px solid var(--border);padding-top:10px;">
+                    <div style="font-size:11px;color:var(--text-secondary);margin-bottom:6px;font-weight:600;">FICHIERS GÉNÉRÉS</div>
+                    <div style="font-family:monospace;font-size:11px;color:var(--accent-green);line-height:1.8;">
+                        ${files.map(f => `<div>${ICONS.check} ${escapeHtml(f)}</div>`).join('')}
+                    </div>
+                </div>
+            ` : '';
+
+            card.innerHTML = `
+                <div class="review-card-header">
+                    <div class="review-score-ring ${ringClass}">${score}</div>
+                    <div>
+                        <div class="review-card-title">Review terminé</div>
+                        ${remarks ? `<div class="review-card-remarks">${escapeHtml(remarks)}</div>` : ''}
+                    </div>
+                </div>
+                ${metricsHtml ? `<div style="margin-top:4px;">${metricsHtml}</div>` : ''}
+                ${issuesHtml}
+                ${filesHtml}
+                <div class="review-card-actions">
+                    <button class="btn btn-success" onclick="approveReview('${taskId}', this)">
+                        ${ICONS.check} Approuver
+                    </button>
+                    <button class="btn btn-warning" onclick="startCorrection('${taskId}', this)">
+                        ${ICONS.edit} Corriger
+                    </button>
+                    <button class="btn btn-danger" onclick="redoTask('${taskId}', this)">
+                        ${ICONS.refresh} Refaire
+                    </button>
+                </div>
+            `;
+
+            container.appendChild(card);
+            scrollToBottom();
+        }
+
+        function approveReview(taskId, btn) {
+            btn.classList.add('btn-disabled');
+            btn.innerHTML = ICONS.check + ' Approuvé !';
+            if (window.qbackend) window.qbackend.approveReview(taskId);
+        }
+
+        function startCorrection(taskId, btn) {
+            // Mettre le focus sur l'input de correction (géré par l'app Qt)
+            if (window.qbackend) window.qbackend.startCorrection(taskId);
+        }
+
+        function redoTask(taskId, btn) {
+            btn.classList.add('btn-disabled');
+            btn.innerHTML = ICONS.refresh + ' Redémarrage...';
+            if (window.qbackend) window.qbackend.redoTask(taskId);
+        }
+
+        // ---------------------------------------------------------
+        // Actions code
+        // ---------------------------------------------------------
+        function copyCode(id, btn) {
+            navigator.clipboard.writeText(window.codeBlocks[id] || '').then(() => {
+                const old = btn.innerHTML;
+                btn.innerHTML = ICONS.check + ' Copié';
+                setTimeout(() => btn.innerHTML = old, 2000);
+            });
+        }
+
+        function applyCode(id, filename) {
+            if (window.qbackend) {
+                window.qbackend.applyCode(window.codeBlocks[id] || '', filename);
+            } else {
+                console.warn('Backend non connecté.');
+            }
+        }
+
+        function undoCode(filename) {
+            if (window.qbackend) {
+                window.qbackend.undoCode(filename);
+            }
+        }
+    </script>
+</body>
+</html>

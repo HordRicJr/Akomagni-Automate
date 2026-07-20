@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>Akomagni Automate - Graphe de Dépendances</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/cytoscape/3.26.0/cytoscape.min.js"></script>
+    <script src="https://unpkg.com/layout-base/layout-base.js"></script>
+    <script src="https://unpkg.com/cose-base/cose-base.js"></script>
+    <script src="https://unpkg.com/cytoscape-fcose/cytoscape-fcose.js"></script>
+    <style>
+        :root {
+            --bg-dark: #1e1e2e;
+            --text-main: #cdd6f4;
+            --accent: #89b4fa;
+            --node-bg: #313244;
+            --edge-color: #585b70;
+        }
+        body {
+            background-color: var(--bg-dark);
+            color: var(--text-main);
+            font-family: 'Inter', 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+        }
+        #header {
+            padding: 15px 20px;
+            background-color: rgba(0, 0, 0, 0.2);
+            border-bottom: 1px solid #313244;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        #header h1 {
+            margin: 0;
+            font-size: 16px;
+            font-weight: 600;
+            color: var(--accent);
+        }
+        #cy {
+            flex: 1;
+            width: 100%;
+        }
+        button {
+            background-color: var(--node-bg);
+            border: 1px solid var(--edge-color);
+            color: var(--text-main);
+            padding: 6px 12px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 12px;
+            transition: all 0.2s;
+        }
+        button:hover {
+            background-color: var(--accent);
+            color: var(--bg-dark);
+            border-color: var(--accent);
+        }
+        #loading {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font-size: 14px;
+            color: var(--accent);
+        }
+    </style>
+</head>
+<body>
+    <div id="header">
+        <h1>📊 Graphe d'Architecture du Projet</h1>
+        <div>
+            <button onclick="if(window.cy) window.cy.fit()">Recentrer</button>
+            <button onclick="runLayout()">Réorganiser</button>
+        </div>
+    </div>
+    <div id="loading">Analyse des dépendances en cours...</div>
+    <div id="cy"></div>
+
+    <script>
+        window.cy = null;
+
+        function runLayout() {
+            if (window.cy) {
+                window.cy.layout({
+                    name: 'fcose',
+                    animate: true,
+                    animationDuration: 800,
+                    nodeRepulsion: 4500,
+                    idealEdgeLength: 100,
+                    edgeElasticity: 0.45,
+                    nestingFactor: 0.1,
+                    gravity: 0.25,
+                    numIter: 2500,
+                    tilingPaddingVertical: 10,
+                    tilingPaddingHorizontal: 10
+                }).run();
+            }
+        }
+
+        async function fetchGraph() {
+            try {
+                // Determine API port from current URL or default
+                const apiPort = window.location.port || 8000;
+                // Wait, if loaded via QUrl.fromLocalFile, we don't have host info.
+                // We'll try port 8000.
+                const response = await fetch(`http://127.0.0.1:8000/graph?directory=.`);
+                if (!response.ok) throw new Error("API not reachable");
+                const data = await response.json();
+                
+                document.getElementById('loading').style.display = 'none';
+
+                window.cy = cytoscape({
+                    container: document.getElementById('cy'),
+                    elements: data,
+                    style: [
+                        {
+                            selector: 'node',
+                            style: {
+                                'background-color': '#f5c2e7',
+                                'label': 'data(label)',
+                                'color': '#cdd6f4',
+                                'text-valign': 'bottom',
+                                'text-margin-y': 5,
+                                'font-size': '10px',
+                                'font-family': 'Inter',
+                                'width': '30px',
+                                'height': '30px',
+                                'border-width': 2,
+                                'border-color': '#cba6f7'
+                            }
+                        },
+                        {
+                            selector: 'edge',
+                            style: {
+                                'width': 1.5,
+                                'line-color': '#585b70',
+                                'target-arrow-color': '#585b70',
+                                'target-arrow-shape': 'triangle',
+                                'curve-style': 'bezier',
+                                'opacity': 0.6
+                            }
+                        },
+                        {
+                            selector: 'node:selected',
+                            style: {
+                                'background-color': '#89b4fa',
+                                'border-color': '#b4befe',
+                                'border-width': 4
+                            }
+                        },
+                        {
+                            selector: 'edge:selected',
+                            style: {
+                                'line-color': '#89b4fa',
+                                'target-arrow-color': '#89b4fa',
+                                'width': 3,
+                                'opacity': 1
+                            }
+                        }
+                    ],
+                    layout: {
+                        name: 'grid'
+                    }
+                });
+
+                // Apply fcose layout
+                runLayout();
+                
+                // Highlight connected edges on tap
+                window.cy.on('tap', 'node', function(e) {
+                    var node = e.target;
+                    window.cy.elements().removeClass('highlighted');
+                    node.connectedEdges().addClass('highlighted');
+                });
+
+            } catch(e) {
+                document.getElementById('loading').innerText = "Erreur: " + e.message;
+            }
+        }
+
+        window.onload = fetchGraph;
+    </script>
+</body>
+</html>

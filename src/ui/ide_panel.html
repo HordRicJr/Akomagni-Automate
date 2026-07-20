@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="utf-8">
+    <title>Akomagni IDE Panel</title>
+    <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
+    <style>
+        :root {
+            --bg-panel: #1e1e1e;
+            --bg-card: #252526;
+            --bg-header: #2d2d30;
+            --text-primary: #cccccc;
+            --text-secondary: #858585;
+            --accent: #007acc;
+            --accent-green: #4caf50;
+            --accent-orange: #ff9800;
+            --accent-red: #f44336;
+            --border: #3e3e42;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            font-size: 13px;
+            color: var(--text-primary);
+            background: var(--bg-panel);
+            margin: 0;
+            padding: 10px;
+            overflow-y: auto;
+            overflow-x: hidden;
+        }
+
+        .section {
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            margin-bottom: 12px;
+            overflow: hidden;
+        }
+
+        .section-header {
+            background: var(--bg-header);
+            padding: 8px 12px;
+            font-weight: 600;
+            font-size: 12px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 1px solid var(--border);
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        .section-content {
+            padding: 12px;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+
+        /* Liste de tâches / Checklist */
+        .task-item {
+            display: flex;
+            align-items: flex-start;
+            gap: 8px;
+            font-size: 12px;
+            line-height: 1.5;
+        }
+
+        .task-icon {
+            font-size: 14px;
+            flex-shrink: 0;
+        }
+
+        .task-pending { color: var(--text-secondary); }
+        .task-active { color: var(--accent); }
+        .task-done { color: var(--accent-green); }
+
+        /* Arborescence de fichiers */
+        .file-tree {
+            font-family: "Cascadia Code", "JetBrains Mono", monospace;
+            font-size: 11px;
+            color: #d4d4d4;
+            line-height: 1.6;
+        }
+
+        .file-item {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .file-icon {
+            color: var(--text-secondary);
+        }
+
+        /* Build Live */
+        .progress-container {
+            width: 100%;
+            height: 6px;
+            background: rgba(255, 255, 255, 0.1);
+            border-radius: 3px;
+            overflow: hidden;
+            margin-top: 4px;
+        }
+
+        .progress-bar {
+            height: 100%;
+            background: var(--accent);
+            width: 0%;
+            transition: width 0.3s ease;
+        }
+
+        .build-status {
+            font-size: 11px;
+            color: var(--text-secondary);
+            display: flex;
+            justify-content: space-between;
+        }
+
+        /* Empty state */
+        .empty-state {
+            text-align: center;
+            color: var(--text-secondary);
+            font-style: italic;
+            padding: 20px 0;
+        }
+
+        /* Metrics */
+        .metric-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 12px;
+        }
+
+        .metric-value {
+            font-weight: 600;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="section" id="section-plan" style="display: none;">
+        <div class="section-header">
+            <span>📋 Plan d'Exécution</span>
+            <span id="plan-badge" style="background:var(--accent);color:white;padding:2px 6px;border-radius:10px;font-size:10px;">En attente</span>
+        </div>
+        <div class="section-content">
+            <div style="font-weight: 600; margin-bottom: 4px;">Fichiers cibles :</div>
+            <div class="file-tree" id="plan-files"></div>
+            
+            <div style="font-weight: 600; margin-top: 10px; margin-bottom: 4px;">Étapes :</div>
+            <div id="plan-steps"></div>
+        </div>
+    </div>
+
+    <div class="section" id="section-build" style="display: none;">
+        <div class="section-header">
+            <span>⚡ Build Live</span>
+            <span id="build-status-text" style="color:var(--accent);">En cours</span>
+        </div>
+        <div class="section-content">
+            <div class="build-status">
+                <span id="build-current-file">Initialisation...</span>
+                <span id="build-percentage">0%</span>
+            </div>
+            <div class="progress-container">
+                <div class="progress-bar" id="build-progress"></div>
+            </div>
+            <div id="build-log" style="font-family:monospace;font-size:10px;color:var(--text-secondary);margin-top:8px;max-height:80px;overflow-y:auto;">
+            </div>
+        </div>
+    </div>
+
+    <div class="section" id="section-review" style="display: none;">
+        <div class="section-header">
+            <span>🔍 Rapport de Review</span>
+            <span id="review-score" style="font-weight:bold;"></span>
+        </div>
+        <div class="section-content" id="review-content">
+        </div>
+    </div>
+
+    <div id="empty-state" class="empty-state">
+        Aucune tâche active.<br>
+        Démarrez une conversation Agent.
+    </div>
+
+    <script>
+        window.qbackend = null;
+        if (typeof qt !== 'undefined' && qt.webChannelTransport) {
+            new QWebChannel(qt.webChannelTransport, function(channel) {
+                window.qbackend = channel.objects.backend;
+            });
+        }
+
+        // --- API ---
+
+        function resetPanel() {
+            document.getElementById('section-plan').style.display = 'none';
+            document.getElementById('section-build').style.display = 'none';
+            document.getElementById('section-review').style.display = 'none';
+            document.getElementById('empty-state').style.display = 'block';
+            
+            document.getElementById('plan-files').innerHTML = '';
+            document.getElementById('plan-steps').innerHTML = '';
+            document.getElementById('build-log').innerHTML = '';
+            document.getElementById('build-progress').style.width = '0%';
+            document.getElementById('build-percentage').innerText = '0%';
+        }
+
+        function setPlan(files, steps) {
+            document.getElementById('empty-state').style.display = 'none';
+            document.getElementById('section-plan').style.display = 'block';
+            
+            const fileHtml = files.map(f => `<div class="file-item"><span class="file-icon">📄</span>${f}</div>`).join('');
+            document.getElementById('plan-files').innerHTML = fileHtml || '<span style="color:var(--text-secondary)">Aucun fichier</span>';
+            
+            const stepsHtml = steps.map((s, i) => `
+                <div class="task-item" id="step-${i}">
+                    <span class="task-icon task-pending" id="step-icon-${i}">⏳</span>
+                    <span>${s}</span>
+                </div>
+            `).join('');
+            document.getElementById('plan-steps').innerHTML = stepsHtml || '<span style="color:var(--text-secondary)">Aucune étape détaillée</span>';
+            
+            window.planStepsCount = steps.length;
+        }
+
+        function setStepActive(index) {
+            if (index < 0 || index >= window.planStepsCount) return;
+            const icon = document.getElementById(`step-icon-${index}`);
+            if (icon) {
+                icon.className = 'task-icon task-active';
+                icon.innerText = '🔄';
+            }
+        }
+
+        function setStepDone(index) {
+            if (index < 0 || index >= window.planStepsCount) return;
+            const icon = document.getElementById(`step-icon-${index}`);
+            if (icon) {
+                icon.className = 'task-icon task-done';
+                icon.innerText = '✅';
+            }
+        }
+
+        function startBuild() {
+            document.getElementById('section-build').style.display = 'block';
+            document.getElementById('plan-badge').innerText = 'Validé';
+            document.getElementById('plan-badge').style.background = 'var(--accent-green)';
+        }
+
+        function updateBuildProgress(file, percentage, logMessage) {
+            document.getElementById('build-current-file').innerText = file;
+            document.getElementById('build-percentage').innerText = `${percentage}%`;
+            document.getElementById('build-progress').style.width = `${percentage}%`;
+            
+            if (logMessage) {
+                const logDiv = document.getElementById('build-log');
+                const p = document.createElement('div');
+                p.innerText = `> ${logMessage}`;
+                logDiv.appendChild(p);
+                logDiv.scrollTop = logDiv.scrollHeight;
+            }
+        }
+
+        function setReview(score, metrics) {
+            document.getElementById('section-review').style.display = 'block';
+            document.getElementById('build-status-text').innerText = 'Terminé';
+            document.getElementById('build-status-text').style.color = 'var(--accent-green)';
+            
+            const scoreEl = document.getElementById('review-score');
+            scoreEl.innerText = `${score}/100`;
+            scoreEl.style.color = score >= 80 ? 'var(--accent-green)' : (score >= 60 ? 'var(--accent-orange)' : 'var(--accent-red)');
+            
+            let html = '';
+            for (const [k, v] of Object.entries(metrics)) {
+                const color = v >= 80 ? 'var(--accent-green)' : (v >= 60 ? 'var(--accent-orange)' : 'var(--accent-red)');
+                html += `
+                    <div class="metric-row">
+                        <span style="text-transform:capitalize;">${k}</span>
+                        <span class="metric-value" style="color:${color}">${v}%</span>
+                    </div>
+                `;
+            }
+            document.getElementById('review-content').innerHTML = html;
+        }
+
+    </script>
+</body>
+</html>
